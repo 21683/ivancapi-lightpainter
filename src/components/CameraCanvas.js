@@ -1,18 +1,19 @@
 import React, { useRef, useState, useEffect, forwardRef, useImperativeHandle } from 'react';
 import { View, Text, StyleSheet } from 'react-native';
 import { Camera, useCameraDevice, useCameraPermission, useSkiaFrameProcessor } from 'react-native-vision-camera';
-import { Skia, PaintStyle } from '@shopify/react-native-skia';
+import { Skia, PaintStyle, BlendMode } from '@shopify/react-native-skia';
+import * as FileSystem from 'expo-file-system';
 import { LIGHT_TRAIL_SHADER } from '../shaders/lightTrailShader';
 import { COLORS } from '../constants/theme';
 
-const CameraCanvas = forwardRef(({ isActive, isRecording, threshold, exposure, isLocked }, ref) => {
+const CameraCanvas = forwardRef(({ isActive, isRecording, threshold, exposure }, ref) => {
   const cameraRef = useRef(null);
   const device = useCameraDevice('back');
   const { hasPermission, requestPermission } = useCameraPermission();
 
-  const [baseSnapshot, setBaseSnapshot] = useState(null);
-  const [accumulatedSurface, setAccumulatedSurface] = useState(null);
-  const [clearTrigger, setClearTrigger] = useState(0);
+  const [clearCounter, setClearCounter] = useState(0);
+  const baseImageRef = useRef(null);
+  const trailSurfaceRef = useRef(null);
 
   useEffect(() => {
     if (!hasPermission) {
@@ -20,15 +21,12 @@ const CameraCanvas = forwardRef(({ isActive, isRecording, threshold, exposure, i
     }
   }, [hasPermission]);
 
-  // Exponemos funciones al componente padre (Grabar, Detener, Limpiar, Foto final)
   useImperativeHandle(ref, () => ({
     startCapture: async () => {
       if (!cameraRef.current) return;
-      // 1. Tomamos la Foto Base inicial antes de empezar a pintar
-      const photo = await cameraRef.current.takePhoto({ flash: 'off' });
-      setBaseSnapshot(`file://${photo.path}`);
+      baseImageRef.current = null;
+      trailSurfaceRef.current = null;
 
-      // 2. Iniciamos la grabación del vídeo del proceso completo
       cameraRef.current.startRecording({
         onRecordingFinished: (video) => {
           if (ref.current?.onVideoReady) {
@@ -41,29 +39,85 @@ const CameraCanvas = forwardRef(({ isActive, isRecording, threshold, exposure, i
     stopCapture: async () => {
       if (!cameraRef.current) return null;
       await cameraRef.current.stopRecording();
-      // Capturamos también el resultado final estático
-      const finalShot = await cameraRef.current.takePhoto({ flash: 'off' });
-      return `file://${finalShot.path}`;
+
+      // Componemos la Foto Final: Foto Base Inicial + Capa de Trazas Puras (sin el artista)
+      if (baseImageRef.current && trailSurfaceRef.current) {
+        const width = baseImageRef.current.width();
+        const height = baseImageRef.current.height();
+        const finalSurface = Skia.Surface.Make(width, height);
+        const canvas = finalSurface.getCanvas();
+
+        canvas.drawImage(baseImageRef.current, 0, 0);
+        const trailSnapshot = trailSurfaceRef.current.makeImageSnapshot();
+        const screenPaint = Skia.Paint();
+        screenPaint.setBlendMode(BlendMode.Screen);
+        canvas.drawImage(trailSnapshot, 0, 0, screenPaint);
+
+        const composedImage = finalSurface.makeImageSnapshot();
+        const base64 = composedImage.encodeToBase64();
+        const outputPath = `${FileSystem.cacheDirectory}ivancapi_final_${Date.now()}.png`;
+        await FileSystem.writeAsStringAsync(outputPath, base64, {
+          encoding: FileSystem.EncodingType.Base64,
+        });
+        return outputPath;
+      }
+      return null;
     },
     clearTrails: () => {
-      setClearTrigger((prev) => prev + 1);
+      trailSurfaceRef.current = null;
+      setClearCounter((prev) => prev + 1);
     },
   }));
 
-  // Procesador de fotogramas en GPU (60 FPS)
   const frameProcessor = useSkiaFrameProcessor((frame) => {
     'worklet';
+    // 1. Dibujamos el vídeo en vivo (donde se ve al artista moviéndose)
     frame.render();
 
-    if (!LIGHT_TRAIL_SHADER) return;
+    if (!isRecording || !LIGHT_TRAIL_SHADER) return;
 
-    // Creamos el pincel con nuestro shader de separación de luz
-    const paint = Skia.Paint();
-    paint.setStyle(PaintStyle.Fill);
+    const width = frame.width;
+    const height = frame.height;
 
-    // Aquí se dibujan las trazas acumuladas sobre el vídeo en vivo
-    // manteniendo el movimiento del artista nítido por debajo
-  }, [threshold, clearTrigger, isRecording]);
+    // 2. Capturamos el primer fotograma como Foto Base bloqueada
+    if (!baseImageRef.current) {
+      baseImageRef.current = frame.makeImageSnapshot();
+    }
+
+    // 3. Inicializamos el lienzo persistente de trazas
+    if (!trailSurfaceRef.current) {
+      trailSurfaceRef.current = Skia.Surface.Make(width, height);
+      trailSurfaceRef.current.getCanvas().clear(Skia.Color('transparent'));
+    }
+
+    const currentSnapshot = frame.makeImageSnapshot();
+    const prevTrailSnapshot = trailSurfaceRef.current.makeImageSnapshot();
+
+    // 4. Ejecutamos el Shader GPU que filtra solo la luz intensa (ignorando el cuerpo)
+    const builder = Skia.RuntimeShaderBuilder(LIGHT_TRAIL_SHADER);
+    builder.setUniform('threshold', [threshold]);
+    builder.setUniform('trailPersistence', [1.0]);
+
+    const shaderPaint = Skia.Paint();
+    shaderPaint.setStyle(PaintStyle.Fill);
+    const shader = LIGHT_TRAIL_SHADER.makeShaderWithChildren(
+      [threshold, 1.0],
+      [
+        currentSnapshot.makeShader(0, 0),
+        prevTrailSnapshot.makeShader(0, 0),
+        baseImageRef.current.makeShader(0, 0),
+      ]
+    );
+    shaderPaint.setShader(shader);
+
+    // Actualizamos el lienzo de trazas y lo superponemos en el vídeo en directo
+    const trailCanvas = trailSurfaceRef.current.getCanvas();
+    trailCanvas.drawRect(Skia.XYWHRect(0, 0, width, height), shaderPaint);
+
+    const overlayPaint = Skia.Paint();
+    overlayPaint.setBlendMode(BlendMode.Screen);
+    frame.getCanvas().drawImage(trailSurfaceRef.current.makeImageSnapshot(), 0, 0, overlayPaint);
+  }, [isRecording, threshold, clearCounter]);
 
   if (!hasPermission) {
     return (
@@ -134,3 +188,4 @@ const styles = StyleSheet.create({
   recDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#FFF' },
   recText: { color: '#FFF', fontWeight: '800', fontSize: 11 },
 });
+
