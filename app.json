@@ -1,0 +1,32 @@
+{
+  "expo": {
+    "name": "Ivancapi LightPainter",
+    "slug": "ivancapi-lightpainter",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "plugins": [
+      [
+        "react-native-vision-camera",
+        {
+          "cameraPermissionText": "Ivancapi LightPainter necesita acceso a la cámara para capturar tus trazas de luz.",
+          "enableMicrophonePermission": false
+        }
+      ],
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "Permite guardar tus fotos y vídeos de light painting en la galería.",
+          "savePhotosPermission": "Permite guardar tus creaciones en el dispositivo."
+        }
+      ]
+    ],
+    "android": {
+      "package": "com.ivancapi.lightpainter",
+      "permissions": ["CAMERA", "RECORD_AUDIO", "WRITE_EXTERNAL_STORAGE"]
+    },
+    "ios": {
+      "bundleIdentifier": "com.ivancapi.lightpainter"
+    }
+  }
+}
