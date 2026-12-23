@@ -1,3 +1,4 @@
+
 {
   "expo": {
     "name": "Ivancapi LightPainter",
@@ -12,6 +13,14 @@
       }
     },
     "plugins": [
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "kotlinVersion": "1.9.25"
+          }
+        }
+      ],
       [
         "react-native-vision-camera",
         {
@@ -36,4 +45,3 @@
     }
   }
 }
-
