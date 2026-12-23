@@ -13,5 +13,4 @@ jobs:
         with:
           node-version: 20
       - run: npm install --legacy-peer-deps
-      - run: npx eas-cli@latest init --force --non-interactive
       - run: npx eas-cli@latest build --platform android --profile preview --non-interactive --no-wait
