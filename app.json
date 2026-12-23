@@ -2,9 +2,15 @@
   "expo": {
     "name": "Ivancapi LightPainter",
     "slug": "ivancapi-lightpainter",
+    "owner": "tonilinoss-team",
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
+    "extra": {
+      "eas": {
+        "projectId": "ef39dbca-c60f-430d-9fec-430e8b1d7429"
+      }
+    },
     "plugins": [
       [
         "react-native-vision-camera",
@@ -30,3 +36,4 @@
     }
   }
 }
+
